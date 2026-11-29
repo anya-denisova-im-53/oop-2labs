@@ -1,80 +1,74 @@
 package Lab6;
 import javax.swing.*;
 import java.awt.*;
-import java.awt.datatransfer.*;
+import java.awt.datatransfer.StringSelection;
 import java.io.*;
-import java.net.*;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.Random;
 
 public class Object2 extends JFrame {
-    private JTextArea textArea;
-    private static final int PORT = 5001;
+    private final JTextArea area = new JTextArea();
 
     public Object2() {
-        setTitle("Object2 - Генератор Матриці");
-        setSize(400, 300);
-        setLocation(100, 100);
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setTitle("Object2 — Генератор матриці");
+        setSize(420, 320);
+        setLocation(500, 100);
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
-        textArea = new JTextArea();
-        textArea.setFont(new Font("Monospaced", Font.PLAIN, 14));
-        add(new JScrollPane(textArea), BorderLayout.CENTER);
-
-        setVisible(true);
-
-       
-        new Thread(this::startServer).start();
+        area.setEditable(false);
+        area.setFont(new Font("Monospaced", Font.PLAIN, 14));
+        add(new JScrollPane(area));
     }
 
-    private void startServer() {
-        try (ServerSocket serverSocket = new ServerSocket(PORT)) {
-            while (true) {
-                try (Socket clientSocket = serverSocket.accept();
-                     BufferedReader in = new BufferedReader(new InputStreamReader(clientSocket.getInputStream()));
-                     PrintWriter out = new PrintWriter(clientSocket.getOutputStream(), true)) {
-
-                    String line = in.readLine();
-                    if (line != null) {
-                        String[] parts = line.split(",");
-                        int n = Integer.parseInt(parts[0]);
-                        int min = Integer.parseInt(parts[1]);
-                        int max = Integer.parseInt(parts[2]);
-
-                        generateAndCopyToClipboard(n, min, max);
-                        out.println("DONE"); 
-                    }
-                }
-            }
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-    }
-
-    private void generateAndCopyToClipboard(int n, int min, int max) {
-        int[][] matrix = new int[n][n];
-        Random rand = new Random();
-        StringBuilder sb = new StringBuilder();
+    private String generate(int n, int min, int max) {
+        Random rnd = new Random();
+        StringBuilder clip = new StringBuilder(n + "\n");
+        StringBuilder view = new StringBuilder("Матриця " + n + "x" + n + ":\n\n");
 
         for (int i = 0; i < n; i++) {
             for (int j = 0; j < n; j++) {
-                matrix[i][j] = rand.nextInt((max - min) + 1) + min;
-                sb.append(matrix[i][j]).append(j == n - 1 ? "" : "\t");
+                int val = rnd.nextInt(max - min + 1) + min;
+                clip.append(val).append(j < n - 1 ? "\t" : "");
+                view.append(String.format("%6d", val));
             }
-            if (i < n - 1) sb.append("\n");
+            clip.append("\n");
+            view.append("\n");
         }
 
-        String matrixText = sb.toString();
-        
-        
-        SwingUtilities.invokeLater(() -> textArea.setText("Згенерована матриця " + n + "x" + n + ":\n\n" + matrixText));
+        Toolkit.getDefaultToolkit().getSystemClipboard()
+               .setContents(new StringSelection(clip.toString()), null);
 
-        
-        StringSelection selection = new StringSelection(matrixText);
-        Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-        clipboard.setContents(selection, selection);
+        SwingUtilities.invokeLater(() -> {
+            area.setText(view.toString());
+            toFront();
+        });
+        return "OK";
     }
 
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(Object2::new);
+    public static void main(String[] args) throws IOException {
+        int port = args.length > 0 ? Integer.parseInt(args[0]) : 19002;
+        Object2 frame = new Object2();
+        SwingUtilities.invokeLater(() -> frame.setVisible(true));
+
+        try (ServerSocket server = new ServerSocket(port)) {
+            while (!server.isClosed()) {
+                try (Socket s = server.accept();
+                     BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream()));
+                     PrintWriter out = new PrintWriter(s.getOutputStream(), true)) {
+                    String line = in.readLine();
+                    if (line == null) continue;
+                    if (line.startsWith("GEN ")) {
+                        String[] p = line.split(" ");
+                        out.println(frame.generate(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3])));
+                    } else if (line.equals("EXIT")) {
+                        out.println("BYE");
+                        SwingUtilities.invokeLater(frame::dispose);
+                        server.close();
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
