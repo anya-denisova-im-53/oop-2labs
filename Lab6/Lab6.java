@@ -6,16 +6,20 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.*;
 import java.net.Socket;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 
 public class Lab6 extends JFrame {
     private static final int PORT_2 = 19002;
     private static final int PORT_3 = 19003;
 
     private final JTextArea logArea = new JTextArea();
+    private Process process2;
+    private Process process3;
 
     public Lab6() {
-        setTitle("Lab6 — Менеджер системи (Варіант 1)");
-        setSize(430, 320);
+        setTitle("Lab6 — Менеджер системи");
+        setSize(460, 340);
         setLocation(50, 100);
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
 
@@ -47,7 +51,7 @@ public class Lab6 extends JFrame {
     }
 
     private void openDialog() {
-        JDialog d = new JDialog(this, "Параметри матриці (Варіант 1)", true);
+        JDialog d = new JDialog(this, "Параметри матриці", true);
         d.setSize(330, 190);
         d.setLocationRelativeTo(this);
         d.setLayout(new GridLayout(4, 2, 8, 8));
@@ -90,33 +94,25 @@ public class Lab6 extends JFrame {
 
     private void runScenario(int n, int min, int max) {
         try {
-            if (!isAlive(PORT_2)) {
-                log("1. Запуск Object2...");
-                new Thread(() -> {
-                    try {
-                        Object2.main(new String[]{String.valueOf(PORT_2)});
-                    } catch (IOException ignored) {
-                    }
-                }).start();
+            if (!isProcessAlive(process2) && !isPortAlive(PORT_2)) {
+                log("1. Запуск окремого процесу Object2...");
+                process2 = startComponentProcess("Lab6.Object2", PORT_2);
                 waitPort(PORT_2);
+                log("   Object2 запущено (PID=" + process2.pid() + ").");
             } else {
-                log("1. Object2 вже відкрито.");
+                log("1. Object2 вже запущено.");
             }
 
             log("2. Надсилання параметрів (" + n + ", " + min + ", " + max + ") до Object2...");
             log("   Відповідь Object2: " + send(PORT_2, "GEN " + n + " " + min + " " + max));
 
-            if (!isAlive(PORT_3)) {
-                log("3. Запуск Object3...");
-                new Thread(() -> {
-                    try {
-                        Object3.main(new String[]{String.valueOf(PORT_3)});
-                    } catch (IOException ignored) {
-                    }
-                }).start();
+            if (!isProcessAlive(process3) && !isPortAlive(PORT_3)) {
+                log("3. Запуск окремого процесу Object3...");
+                process3 = startComponentProcess("Lab6.Object3", PORT_3);
                 waitPort(PORT_3);
+                log("   Object3 запущено (PID=" + process3.pid() + ").");
             } else {
-                log("3. Object3 вже відкрито.");
+                log("3. Object3 вже запущено.");
             }
 
             log("4. Запит на зчитування Clipboard та обчислення детермінанта...");
@@ -127,7 +123,27 @@ public class Lab6 extends JFrame {
         }
     }
 
-    private boolean isAlive(int port) {
+    private Process startComponentProcess(String mainClass, int port) throws IOException {
+        String javaBin = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name").toLowerCase().contains("win") ? "java.exe" : "java")
+                .toString();
+        String classpath = System.getProperty("java.class.path");
+
+        ProcessBuilder pb = new ProcessBuilder(
+                javaBin,
+                "-cp", classpath,
+                mainClass,
+                String.valueOf(port)
+        );
+        pb.redirectErrorStream(true);
+        return pb.start();
+    }
+
+    private boolean isProcessAlive(Process p) {
+        return p != null && p.isAlive();
+    }
+
+    private boolean isPortAlive(int port) {
         try (Socket s = new Socket("127.0.0.1", port)) {
             return true;
         } catch (IOException e) {
@@ -137,7 +153,7 @@ public class Lab6 extends JFrame {
 
     private void waitPort(int port) throws InterruptedException {
         for (int i = 0; i < 100; i++) {
-            if (isAlive(port)) return;
+            if (isPortAlive(port)) return;
             Thread.sleep(100);
         }
         throw new RuntimeException("Не вдалося дочекатися запуску на порту " + port);
@@ -152,9 +168,32 @@ public class Lab6 extends JFrame {
         }
     }
 
+    private void stopChildProcess(Process p, int port) {
+        try {
+            if (isPortAlive(port)) {
+                send(port, "EXIT");
+            }
+        } catch (IOException ignored) {
+        }
+
+        if (p != null && p.isAlive()) {
+            try {
+                if (!p.waitFor(1500, TimeUnit.MILLISECONDS)) {
+                    p.destroy();
+                    if (!p.waitFor(1000, TimeUnit.MILLISECONDS)) {
+                        p.destroyForcibly();
+                    }
+                }
+            } catch (InterruptedException ignored) {
+                p.destroyForcibly();
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     private void closeAll() {
-        try { if (isAlive(PORT_2)) send(PORT_2, "EXIT"); } catch (IOException ignored) {}
-        try { if (isAlive(PORT_3)) send(PORT_3, "EXIT"); } catch (IOException ignored) {}
+        stopChildProcess(process2, PORT_2);
+        stopChildProcess(process3, PORT_3);
         dispose();
         System.exit(0);
     }
